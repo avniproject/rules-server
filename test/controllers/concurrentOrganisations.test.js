@@ -4,11 +4,12 @@
 // axios.defaults headers were overwritten.
 import axios from "axios";
 import {getMockRes} from "@jest-mock/express";
-import createError from "axios/lib/core/createError";
+import util from "util";
 import {buildObservationAndRunRules, cleanRulesCache, rulesController, summary} from "../../src/controllers/rulesController";
 import * as observationBuilder from "../../src/observationBuilder/BuildObservations";
 import cognitoDetails from "../../src/services/CognitoDetails";
 import cache from "../../src/services/cache";
+import {logUnhandledRejection} from "../../src/services/loggable";
 
 const FORM_UUID = "9d2f1a54-0b7e-4c33-9a51-6c1f3e2b7a10";
 
@@ -50,7 +51,7 @@ const fakeAvniServer = async (config) => {
     }
     if (config.url.includes("/web/individual/refused")) {
         // As axios rejects a 401: the error carries the request config, headers included.
-        throw createError("Request failed with status code 401", config, null, {}, {status: 401, config, data: {}});
+        throw axiosError("Request failed with status code 401", config, 401);
     }
     if (config.url.includes("/web/individual/")) {
         return respond(config, {org, token: headers["auth-token"]});
@@ -76,6 +77,19 @@ const fakeAvniServer = async (config) => {
         return respond(config, {_embedded: {ruleDependency: [{code}]}});
     }
     throw new Error(`Unexpected call ${config.url}`);
+};
+
+// The shape axios gives a refused call's error: the request config, headers included, rides on it.
+const axiosError = (message, config, status) =>
+    Object.assign(new Error(message), {config, request: {}, response: {status, config, data: {}}, isAxiosError: true});
+
+// Logs as the real logger would print them: objects fully inspected, so a token inside one is seen.
+const captureLogs = () => {
+    const logged = [];
+    ["log", "debug", "info", "warn", "error"].forEach(level =>
+        jest.spyOn(console, level).mockImplementation((...args) =>
+            logged.push(args.map(a => typeof a === "string" ? a : util.inspect(a, {depth: 6})).join(" "))));
+    return logged;
 };
 
 const request = (headers, body) => ({body, get: (name) => headers[name.toLowerCase()]});
@@ -190,9 +204,7 @@ test("cleaning the rules cache clears only the calling organisation's bundle", a
 });
 
 test("no login is written to the log", async () => {
-    const logged = [];
-    ["log", "debug", "info", "warn", "error"].forEach(level =>
-        jest.spyOn(console, level).mockImplementation((...args) => logged.push(args.map(String).join(" "))));
+    const logged = captureLogs();
 
     await overlap(summary, () => ({...individual, rule: subjectLookupRule}));
 
@@ -202,15 +214,6 @@ test("no login is written to the log", async () => {
         expect(line).not.toContain("tok-B");
     });
 });
-
-const captureLogs = () => {
-    const logged = [];
-    ["log", "debug", "info", "warn", "error"].forEach(level =>
-        jest.spyOn(console, level).mockImplementation((...args) => logged.push(args.map(a => {
-            try { return typeof a === "string" ? a : require("util").inspect(a, {depth: 6}); } catch (e) { return String(a); }
-        }).join(" "))));
-    return logged;
-};
 
 test("no login is written to the log when a rule's call to avni-server is refused", async () => {
     const logged = captureLogs();
@@ -231,7 +234,7 @@ test("no login is written to the log when an upload's call to avni-server is ref
     const logged = captureLogs();
     jest.spyOn(observationBuilder, "BuildObservations").mockImplementation(async () => {
         const config = {url: "/upload/media", headers: {"AUTH-TOKEN": "tok-A", "ORGANISATION-UUID": "ORG-A"}};
-        throw createError("Request failed with status code 401", config, null, {}, {status: 401, config, data: {}});
+        throw axiosError("Request failed with status code 401", config, 401);
     });
 
     const response = await run(buildObservationAndRunRules, ORG_A, {});
@@ -239,4 +242,16 @@ test("no login is written to the log when an upload's call to avni-server is ref
     expect(response.errors[0]).toContain("Request failed with status code 401");
     expect(logged.some(line => line.includes("Request failed with status code 401"))).toBe(true);
     logged.forEach(line => expect(line).not.toContain("tok-A"));
+});
+
+test("an unhandled rejection is logged by its stack, without the login its request carried", () => {
+    const logged = captureLogs();
+    const refused = axiosError("Request failed with status code 401",
+        {url: "/web/individual/x", headers: {"AUTH-TOKEN": "tok-A", "ORGANISATION-UUID": "ORG-A"}}, 401);
+
+    logUnhandledRejection(refused);
+
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("Request failed with status code 401");
+    expect(logged[0]).not.toContain("tok-A");
 });

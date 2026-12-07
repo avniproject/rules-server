@@ -3,6 +3,8 @@ require("@babel/register")({
 });
 require("@babel/polyfill");
 
+process.on('unhandledRejection', require('./src/services/loggable').logUnhandledRejection);
+
 var express = require('express')
 var bodyParser = require('body-parser');
 

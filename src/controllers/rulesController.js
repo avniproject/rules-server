@@ -10,6 +10,7 @@ import {requestIdentityFrom} from "../services/RequestIdentity";
 import {BuildObservations} from "../observationBuilder/BuildObservations";
 import {setupCognitoDetails, setUploadUser} from "../services/AuthService";
 import {get} from 'lodash';
+import {loggable} from "../services/loggable";
 
 const delegateTo = (fn) => async (req, res, next) => {
     try {
@@ -22,10 +23,6 @@ const delegateTo = (fn) => async (req, res, next) => {
         catchRuleError(err, res);
     }
 }
-
-// An axios error carries the request it failed on, headers and AUTH-TOKEN included, so only its stack
-// (or message) is logged, never the error object.
-const loggable = (err) => get(err, 'stack') || get(err, 'message') || String(err);
 
 function catchRuleError(err, res) {
     console.warn("rulesController", "catchRuleError", loggable(err));
