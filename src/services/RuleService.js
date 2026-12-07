@@ -3,8 +3,6 @@ import {common, motherCalculations} from "avni-health-modules";
 import * as models from "openchs-models";
 import api from "./api";
 import cache from "./cache";
-import axios from "axios";
-import {ORGANISATION_UUID_HEADER} from "../controllers/UserHeaders";
 import {getUploadUserToken} from "./AuthService";
 
 class RuleService {
@@ -12,36 +10,38 @@ class RuleService {
         this.cache = {};
     }
 
-    async getApplicableRules(entityUuid, ruleType, ruledEntityType) {
+    async getApplicableRules(caller, entityUuid, ruleType, ruledEntityType) {
         console.debug("RuleService",
             `Getting Rules of Type ${ruleType} for ${ruledEntityType} - ${entityUuid}`);
-        const rules = await this._getRules();
+        const rules = await this._getRules(caller);
         const matchingRules = rules
             .map(identity)
             .filter(rule =>
                 rule.voided === false && rule.type === ruleType &&
                 rule.entity.uuid === entityUuid && rule.entity.type === ruledEntityType);
-        return this._getRuleFunctions(matchingRules);
+        return this._getRuleFunctions(caller, matchingRules);
     }
 
-    async _getRuleFunctions(rules = []) {
+    async _getRuleFunctions(caller, rules = []) {
         if (isEmpty(rules)) return [];
-        const allRules = await this._getRuleFunctionsFromBundle();
+        const allRules = await this._getRuleFunctionsFromBundle(caller);
         return defaults(rules, [])
             .filter(ar => isFunction(allRules[ar.fnName]) && isFunction(allRules[ar.fnName].exec))
             .map(ar => ({...ar, fn: allRules[ar.fnName]}));
     }
 
-    async _getRuleFunctionsFromBundle() {
-        const orgUuid = axios.defaults.headers.common[ORGANISATION_UUID_HEADER];
-        let result = cache[orgUuid];
+    async _getRuleFunctionsFromBundle(caller = {}) {
+        // The organisation is the request's own, read before any await, so the bundle is stored under
+        // the organisation it was fetched for. Without one there is nothing safe to key it on.
+        const orgUuid = caller.organisationUuid;
+        let result = orgUuid && cache[orgUuid];
         if (result) {
             console.debug("RuleService", "Cache hit successful");
             return result;
         } else {
             console.debug("RuleService", "Cache hit unsuccessful");
             const token = await getUploadUserToken();
-            let bundleCode = await api.getLegacyRulesBundle(token);
+            let bundleCode = await api.getLegacyRulesBundle(caller, token);
             let ruleServiceLibraryInterfaceForSharingModules = {
                 log: console.log,
                 common: common,
@@ -52,14 +52,15 @@ class RuleService {
                 ${bundleCode}
                 rulesConfig;
             `;
-            cache[orgUuid] = eval(wrappedCode);
-            return cache[orgUuid];
+            const bundle = eval(wrappedCode);
+            if (orgUuid) cache[orgUuid] = bundle;
+            return bundle;
         }
     }
 
-    async _getRules() {
+    async _getRules(caller) {
         const token = await getUploadUserToken();
-        let newVar = await api.getLegacyRules(token);
+        let newVar = await api.getLegacyRules(caller, token);
         return newVar;
     }
 }

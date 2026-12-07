@@ -4,18 +4,18 @@ import {
     executeSummaryRule,
     executeMessagingRule,
 } from '../RuleExecutor';
-import {ORGANISATION_UUID_HEADER, AUTH_TOKEN_HEADER, USER_NAME_HEADER} from "./UserHeaders";
-import axios from "axios";
+import {ORGANISATION_UUID_HEADER} from "./UserHeaders";
 import cache from "../services/cache";
+import {requestIdentityFrom} from "../services/RequestIdentity";
 import {BuildObservations} from "../observationBuilder/BuildObservations";
 import {setupCognitoDetails, setUploadUser} from "../services/AuthService";
 import {get} from 'lodash';
 
 const delegateTo = (fn) => async (req, res, next) => {
     try {
-        setGlobalAxiosHeaders(req);
+        const identity = identityOf(req);
         await setupCognitoDetails();
-        const ruleResponse = await fn(req.body);
+        const ruleResponse = await fn(req.body, identity);
         ruleResponse.status = "success";
         res.status(200).json(ruleResponse);
     } catch (err) {
@@ -36,31 +36,25 @@ function catchRuleError(err, res) {
 }
 
 export const cleanRulesCache = async (req, res, next) => {
-    const orgUuid = axios.defaults.headers.common[ORGANISATION_UUID_HEADER];
-    delete cache[orgUuid];
+    const orgUuid = req.get(ORGANISATION_UUID_HEADER);
+    if (orgUuid) delete cache[orgUuid];
     res.status(200).send('Cleaned the rules bundle cache');
 }
 
-const setGlobalAxiosHeaders = (req) => {
-    const userName = req.get(USER_NAME_HEADER);
-    const authToken = req.get(AUTH_TOKEN_HEADER);
-    const orgUuid = req.get(ORGANISATION_UUID_HEADER);
-    console.debug(`Headers from req: ${userName} ${authToken} ${orgUuid}`);
-
-    if(userName)
-        axios.defaults.headers.common[USER_NAME_HEADER] = userName;
-    if(authToken)
-        axios.defaults.headers.common[AUTH_TOKEN_HEADER] = authToken;
-    if(orgUuid)
-        axios.defaults.headers.common[ORGANISATION_UUID_HEADER] = orgUuid;
+// The caller's organisation and login stay with this request (avniproject/rules-server#44). The login
+// is never logged: whoever reads the log could act as the user while it is valid.
+const identityOf = (req) => {
+    const identity = requestIdentityFrom(req);
+    console.debug(`Headers from req: ${identity.userName} ${identity.organisationUuid}`);
+    return identity;
 }
 
 
 export const buildObservationAndRunRules = async (req, res, next) => {
     try {
-        setGlobalAxiosHeaders(req);
+        const identity = identityOf(req);
         await setUploadUser();
-        const responseContract = await BuildObservations(req.body);
+        const responseContract = await BuildObservations(req.body, identity);
         res.status(200).json(responseContract);
     } catch (err) {
         console.error("rulesController", "buildObservationAndRunRules", err);

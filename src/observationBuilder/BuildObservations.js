@@ -38,13 +38,13 @@ const formTypeToEntityMapper = {
     ProgramEnrolment: mapProgramEnrolment,
 };
 
-export const BuildObservations = async (requestBody) => {
+export const BuildObservations = async (requestBody, identity) => {
     const {row, form, entity} = requestBody;
     const entityModel = formTypeToEntityMapper[form.formType](entity);
     const observationsHolder = new ObservationsHolder([]);
     const errors = [];
     const formModel = mapForm(form);
-    const ruleCtx = buildRuleContext(requestBody);
+    const ruleCtx = buildRuleContext(requestBody, identity);
     const allValidationResults = [];
     const handleValidationResults = (validationResults) => {
         validationResults.forEach((validationResult) => handleValidationResult(validationResult));
@@ -61,7 +61,7 @@ export const BuildObservations = async (requestBody) => {
         const allExceptChildFormElements = _.filter(allFormElements, fe => _.isNil(fe.groupUuid));
         for (const fe of allExceptChildFormElements) {
             const concept = fe.concept;
-            await addObservationValue(observationsHolder, concept, fe, row, errors, allFormElements);
+            await addObservationValue(observationsHolder, concept, fe, row, errors, allFormElements, identity);
             entityModel.observations = observationsHolder.observations;
             const formElementStatuses = getFormElementStatuses(entityModel, feg, observationsHolder, ruleCtx);
             filteredFormElements = FormElementGroup._sortedFormElements(feg.filterElements(formElementStatuses));
@@ -197,7 +197,7 @@ const isNonEmptyQuestionGroup = (formElement, allFormElements, row) => {
     return false;
 };
 
-async function addObservationValue(observationsHolder, concept, fe, row, errors, allFormElements) {
+async function addObservationValue(observationsHolder, concept, fe, row, errors, allFormElements, identity) {
     const answerValue = getAnswerValue(fe, row);
     if (!isNonEmptyQuestionGroup(fe, allFormElements, row) && (_.isEmpty(answerValue) || _.isNil(answerValue))) return;
     switch (concept.datatype) {
@@ -253,7 +253,7 @@ async function addObservationValue(observationsHolder, concept, fe, row, errors,
                 const providedAnswers = splitMultiSelectAnswer(answerValue);
                 const s3Urls = [];
                 await Promise.all(_.map(providedAnswers, (answer) => {
-                    return api.uploadToS3(answer, null, token)
+                    return api.uploadToS3(identity, answer, null, token)
                         .then(({value, error}) => {
                             if (error) {
                                 errors.push(`Column: "${concept.name}" Error message: "${error}"`)
@@ -267,7 +267,7 @@ async function addObservationValue(observationsHolder, concept, fe, row, errors,
                 addOrUpdateObs(fe, s3Urls, observationsHolder);
             } else {
                 const oldValue = observationsHolder.getObservationReadableValue(concept);
-                const {value, error} = await api.uploadToS3(answerValue, oldValue, token);
+                const {value, error} = await api.uploadToS3(identity, answerValue, oldValue, token);
                 if (error) {
                     errors.push(`Column: "${concept.name}" Error message: "${error}"`)
                 }
@@ -277,13 +277,13 @@ async function addObservationValue(observationsHolder, concept, fe, row, errors,
         }
         case Concept.dataType.Subject: {
             const token = await getUploadUserToken();
-            const {value} = await api.getSubjectOrLocationObsValue(Concept.dataType.Subject, answerValue, fe.uuid, token);
+            const {value} = await api.getSubjectOrLocationObsValue(identity, Concept.dataType.Subject, answerValue, fe.uuid, token);
             addOrUpdateObs(fe, value, observationsHolder);
             break;
         }
         case Concept.dataType.Location: {
             const token = await getUploadUserToken();
-            const {value} = await api.getSubjectOrLocationObsValue(Concept.dataType.Location, answerValue, fe.uuid, token);
+            const {value} = await api.getSubjectOrLocationObsValue(identity, Concept.dataType.Location, answerValue, fe.uuid, token);
             addOrUpdateObs(fe, value, observationsHolder);
             break;
         }

@@ -4,7 +4,7 @@ import moment from 'moment';
 import {common, motherCalculations, RuleRegistry} from "avni-health-modules";
 import evalRule from "./evalRule";
 import ruleService from "./RuleService";
-import {individualService} from "./IndividualService";
+import {individualServiceFor} from "./IndividualService";
 import {FormElementStatus} from "openchs-models";
 
 const removeStrictFromRuleCode = (rule) => isNil(rule) ? "" : rule.replace(/"use strict";|'use strict';/ig, '');
@@ -21,9 +21,9 @@ export const trimDecisionsMap = (decisionsMap) => {
     return trimmedDecisions;
 };
 
-const services = {
-    individualService,
-};
+const servicesFor = (context = {}) => ({
+    individualService: individualServiceFor(context.identity),
+});
 
 function getImports() {
     return {rulesConfig, common, lodash, moment, motherCalculations, log: console.log};
@@ -42,11 +42,11 @@ export const decisionRule = async (rule, entity, context) => {
     };
     const entityName = get(entity, "constructor.schema.name");
     const code = removeStrictFromRuleCode(rule.decisionCode);
-    const rulesFromTheBundle = await getAllRuleItemsFor(rule.formUuid, "Decision", "Form");
+    const rulesFromTheBundle = await getAllRuleItemsFor(rule.formUuid, "Decision", "Form", context);
     if (!_.isEmpty(_.trim(code))) {
         const ruleFunc = evalRule(code);
         const ruleDecisions = ruleFunc({
-            params: {decisions: defaultDecisions, entity, common, motherCalculations, services, ...ruleContext(context)},
+            params: {decisions: defaultDecisions, entity, common, motherCalculations, services: servicesFor(context), ...ruleContext(context)},
             imports: getImports()
         });
         return trimDecisionsMap(ruleDecisions);
@@ -62,12 +62,12 @@ export const decisionRule = async (rule, entity, context) => {
 export const visitScheduleRule = async (rule, entity, scheduledVisits, context) => {
     const entityName = get(entity, "constructor.schema.name");
     const code = removeStrictFromRuleCode(rule.visitScheduleCode);
-    const rulesFromTheBundle = await getAllRuleItemsFor(rule.formUuid, "VisitSchedule", "Form");
+    const rulesFromTheBundle = await getAllRuleItemsFor(rule.formUuid, "VisitSchedule", "Form", context);
 
     if (!isEmpty(code)) {
         const ruleFunc = evalRule(code);
         return ruleFunc({
-            params: {visitSchedule: scheduledVisits, entity, common, motherCalculations, services, ...ruleContext(context)},
+            params: {visitSchedule: scheduledVisits, entity, common, motherCalculations, services: servicesFor(context), ...ruleContext(context)},
             imports: getImports()
         });
     } else if (!isEmpty(rulesFromTheBundle)) {
@@ -85,12 +85,12 @@ export const visitScheduleRule = async (rule, entity, scheduledVisits, context) 
 export const checkListRule = async (rule, entity, checklistDetails, context) => {
     const entityName = get(entity, "constructor.schema.name");
     const code = removeStrictFromRuleCode(rule.checklistCode);
-    const rulesFromTheBundle = await getAllRuleItemsFor(rule.formUuid, "Checklists", "Form");
+    const rulesFromTheBundle = await getAllRuleItemsFor(rule.formUuid, "Checklists", "Form", context);
 
     if (!isEmpty(code)) {
         const ruleFunc = evalRule(code);
         return ruleFunc({
-            params: {checklistDetails: checklistDetails, entity, common, motherCalculations, services, ...ruleContext(context)},
+            params: {checklistDetails: checklistDetails, entity, common, motherCalculations, services: servicesFor(context), ...ruleContext(context)},
             imports: getImports()
         });
     } else if (!isEmpty(rulesFromTheBundle)) {
@@ -103,11 +103,11 @@ export const checkListRule = async (rule, entity, checklistDetails, context) => 
 export const programSummaryRule = async (rule, entity, context) => {
     const entityName = get(entity, "constructor.schema.name");
     const code = removeStrictFromRuleCode(rule.programSummaryCode);
-    const rulesFromTheBundle = await getAllRuleItemsFor(rule.formUuid, "EnrolmentSummary", "Program");
+    const rulesFromTheBundle = await getAllRuleItemsFor(rule.formUuid, "EnrolmentSummary", "Program", context);
     if (!isEmpty(code)) {
         const ruleFunc = evalRule(code);
         return ruleFunc({
-            params: {summaries: [], programEnrolment: entity, services, ...ruleContext(context)},
+            params: {summaries: [], programEnrolment: entity, services: servicesFor(context), ...ruleContext(context)},
             imports: getImports()
         });
     } else if (!isEmpty(rulesFromTheBundle)) {
@@ -122,7 +122,7 @@ export const subjectSummaryRule = async (rule, entity, context) => {
     if (!isEmpty(code)) {
         const ruleFunc = evalRule(code);
         return ruleFunc({
-            params: {summaries: [], individual: entity, services, ...ruleContext(context)},
+            params: {summaries: [], individual: entity, services: servicesFor(context), ...ruleContext(context)},
             imports: getImports()
         });
     }
@@ -156,7 +156,7 @@ export const isEligibleForEntityType = async (individual, entityType, bundleRule
             const code = removeStrictFromRuleCode(entityType.entityEligibilityCheckRule);
             const ruleFunc = eval(code);
             eligible = ruleFunc({
-                params: {entity: individual, services, ...ruleContext(context)},
+                params: {entity: individual, services: servicesFor(context), ...ruleContext(context)},
                 imports: getImports()
             });
         } catch (err) {
@@ -172,7 +172,7 @@ export const isEligibleForEntityType = async (individual, entityType, bundleRule
             };
         }
     } else {
-        const rulesFromTheBundle = await getAllRuleItemsFor(entityType.uuid, bundleRuleParams.ruleType, entityType);
+        const rulesFromTheBundle = await getAllRuleItemsFor(entityType.uuid, bundleRuleParams.ruleType, entityType, context);
         if (!_.isEmpty(rulesFromTheBundle)) {
             eligible = runRuleAndSaveFailure(_.last(rulesFromTheBundle), bundleRuleParams.entityName, {individual}, true);
         }
@@ -193,9 +193,9 @@ export const messagingRule = async (rule, entity, context) => {
     return response;
 }
 
-const getAllRuleItemsFor = async (entityUuid, type, entityType) => {
+const getAllRuleItemsFor = async (entityUuid, type, entityType, context = {}) => {
     const applicableRules = RuleRegistry.getRulesFor(entityUuid, type, entityType); //Core module rules
-    const additionalRules = await ruleService.getApplicableRules(entityUuid, type, entityType);
+    const additionalRules = await ruleService.getApplicableRules(context.identity, entityUuid, type, entityType);
     return sortBy(applicableRules.concat(additionalRules), r => r.executionOrder);
 };
 
@@ -224,7 +224,7 @@ const runFormElementGroupRule = (formElementGroup, entity, context) => {
     try {
         const ruleFunc = eval(formElementGroup.rule);
         return ruleFunc({
-            params: {formElementGroup, entity, services, ...ruleContext(context)},
+            params: {formElementGroup, entity, services: servicesFor(context), ...ruleContext(context)},
             imports: getImports()
         });
     } catch (e) {
@@ -279,7 +279,7 @@ const runFormElementStatusRule = (formElement, entity, questionGroupIndex, conte
     try {
         const ruleFunc = eval(formElement.rule);
         return ruleFunc({
-            params: {formElement, entity, questionGroupIndex, services, ...ruleContext(context)},
+            params: {formElement, entity, questionGroupIndex, services: servicesFor(context), ...ruleContext(context)},
             imports: getImports()
         });
     } catch (e) {

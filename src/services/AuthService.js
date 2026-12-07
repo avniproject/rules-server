@@ -52,7 +52,6 @@ export const getUploadUserToken = async () => {
     if (cognitoDetails.isDummy() || cognitoDetails.isEmpty()) return null;
     console.debug("Getting upload user token");
     let currentSession = await getCurrentSession();
-    const jwtToken = currentSession.idToken.jwtToken;
-    console.debug("Upload user token ", jwtToken);
-    return jwtToken;
+    // Not logged: it is a login for every organisation the upload user can act in.
+    return currentSession.idToken.jwtToken;
 };
