@@ -5,7 +5,7 @@
 import axios from "axios";
 import {getMockRes} from "@jest-mock/express";
 import util from "util";
-import {buildObservationAndRunRules, cleanRulesCache, rulesController, summary} from "../../src/controllers/rulesController";
+import {buildObservationAndRunRules, cleanRulesCache, encounterEligibility, rulesController, summary} from "../../src/controllers/rulesController";
 import * as observationBuilder from "../../src/observationBuilder/BuildObservations";
 import cognitoDetails from "../../src/services/CognitoDetails";
 import cache from "../../src/services/cache";
@@ -254,4 +254,44 @@ test("an unhandled rejection is logged by its stack, without the login its reque
     expect(logged).toHaveLength(1);
     expect(logged[0]).toContain("Request failed with status code 401");
     expect(logged[0]).not.toContain("tok-A");
+});
+
+test("an eligibility rule that throws an error carrying a login is logged without the login", async () => {
+    const logged = captureLogs();
+    const throwsRefusedCall = "({params}) => { throw Object.assign(new Error('Request failed with status code 401')," +
+        " {config: {headers: {'AUTH-TOKEN': 'tok-A'}}}); }";
+
+    const response = await run(encounterEligibility, ORG_A, {
+        individual, ruleEntityType: "Program",
+        entityTypes: [{uuid: "p1", name: "p1", voided: false, active: true, entityEligibilityCheckRule: throwsRefusedCall}]
+    });
+
+    expect(response.eligibilityRuleEntities[0]).toMatchObject({isEligible: true, typeUUID: "p1"});
+    expect(logged.some(line => line.includes("Request failed with status code 401"))).toBe(true);
+    logged.forEach(line => expect(line).not.toContain("tok-A"));
+});
+
+test("app.js registers the unhandled-rejection handler before it serves", () => {
+    jest.isolateModules(() => {
+        const listen = jest.fn();
+        jest.doMock("@babel/register", () => jest.fn());
+        jest.doMock("@babel/polyfill", () => ({}));
+        jest.doMock("express", () => {
+            const express = () => ({use: jest.fn(), listen});
+            express.Router = () => ({get: jest.fn(), post: jest.fn()});
+            return express;
+        });
+        const added = [];
+        jest.spyOn(process, "on").mockImplementation((event, handler) => { added.push({event, handler}); return process; });
+
+        require("../../app");
+
+        expect(listen).toHaveBeenCalled();
+        const handler = added.find(h => h.event === "unhandledRejection");
+        expect(handler).toBeDefined();
+        const logged = captureLogs();
+        handler.handler(axiosError("Request failed with status code 401", {headers: {"AUTH-TOKEN": "tok-A"}}, 401));
+        expect(logged).toEqual([expect.stringContaining("Request failed with status code 401")]);
+        expect(logged[0]).not.toContain("tok-A");
+    });
 });

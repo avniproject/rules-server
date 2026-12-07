@@ -6,6 +6,7 @@ import evalRule from "./evalRule";
 import ruleService from "./RuleService";
 import {individualServiceFor} from "./IndividualService";
 import {FormElementStatus} from "openchs-models";
+import {loggable} from "./loggable";
 
 const removeStrictFromRuleCode = (rule) => isNil(rule) ? "" : rule.replace(/"use strict";|'use strict';/ig, '');
 
@@ -161,7 +162,7 @@ export const isEligibleForEntityType = async (individual, entityType, bundleRule
             });
         } catch (err) {
             // Same as mobile: a rule that throws leaves the type eligible. The error goes back so the server can record it.
-            console.log(err);
+            console.log(loggable(err));
             return {
                 "isEligible": true,
                 "typeUUID": entityType.uuid,
