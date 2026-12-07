@@ -9,7 +9,7 @@ import {buildObservationAndRunRules, cleanRulesCache, encounterEligibility, rule
 import * as observationBuilder from "../../src/observationBuilder/BuildObservations";
 import cognitoDetails from "../../src/services/CognitoDetails";
 import cache from "../../src/services/cache";
-import {logUnhandledRejection} from "../../src/services/loggable";
+import {loggable, logUnhandledRejection} from "../../src/services/loggable";
 
 const FORM_UUID = "9d2f1a54-0b7e-4c33-9a51-6c1f3e2b7a10";
 
@@ -267,13 +267,16 @@ test("an eligibility rule that throws an error carrying a login is logged withou
     });
 
     expect(response.eligibilityRuleEntities[0]).toMatchObject({isEligible: true, typeUUID: "p1"});
-    expect(logged.some(line => line.includes("Request failed with status code 401"))).toBe(true);
+    expect(logged.some(line => line.includes("Request failed with status code 401") && line.includes("p1"))).toBe(true);
     logged.forEach(line => expect(line).not.toContain("tok-A"));
 });
 
 test("app.js registers the unhandled-rejection handler before it serves", () => {
+    const stubbed = ["@babel/register", "@babel/polyfill", "express"];
+    try {
     jest.isolateModules(() => {
-        const listen = jest.fn();
+        const order = [];
+        const listen = jest.fn(() => order.push("listen"));
         jest.doMock("@babel/register", () => jest.fn());
         jest.doMock("@babel/polyfill", () => ({}));
         jest.doMock("express", () => {
@@ -282,11 +285,16 @@ test("app.js registers the unhandled-rejection handler before it serves", () => 
             return express;
         });
         const added = [];
-        jest.spyOn(process, "on").mockImplementation((event, handler) => { added.push({event, handler}); return process; });
+        jest.spyOn(process, "on").mockImplementation((event, handler) => {
+            added.push({event, handler});
+            order.push(event);
+            return process;
+        });
 
         require("../../app");
 
-        expect(listen).toHaveBeenCalled();
+        expect(order.indexOf("unhandledRejection")).toBeGreaterThanOrEqual(0);
+        expect(order.indexOf("unhandledRejection")).toBeLessThan(order.indexOf("listen"));
         const handler = added.find(h => h.event === "unhandledRejection");
         expect(handler).toBeDefined();
         const logged = captureLogs();
@@ -294,4 +302,18 @@ test("app.js registers the unhandled-rejection handler before it serves", () => 
         expect(logged).toEqual([expect.stringContaining("Request failed with status code 401")]);
         expect(logged[0]).not.toContain("tok-A");
     });
+    } finally {
+        stubbed.forEach(name => jest.dontMock(name));
+    }
+});
+
+test.each([
+    ["a message that is an object", {message: {headers: {"AUTH-TOKEN": "tok-A"}}}],
+    ["a stack that is an object", {stack: {config: {headers: {"AUTH-TOKEN": "tok-A"}}}}],
+    ["an Error whose message was replaced by an object", Object.assign(new Error("x"), {stack: undefined, message: {"AUTH-TOKEN": "tok-A"}})],
+])("loggable gives text, never the object, for %s", (name, thrown) => {
+    const text = loggable(thrown);
+
+    expect(typeof text).toBe("string");
+    expect(text).not.toContain("tok-A");
 });

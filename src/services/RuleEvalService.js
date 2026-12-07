@@ -162,7 +162,7 @@ export const isEligibleForEntityType = async (individual, entityType, bundleRule
             });
         } catch (err) {
             // Same as mobile: a rule that throws leaves the type eligible. The error goes back so the server can record it.
-            console.log(loggable(err));
+            console.log("Eligibility rule failed for", entityType.uuid, entityType.name, loggable(err));
             return {
                 "isEligible": true,
                 "typeUUID": entityType.uuid,
