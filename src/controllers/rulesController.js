@@ -23,8 +23,12 @@ const delegateTo = (fn) => async (req, res, next) => {
     }
 }
 
+// An axios error carries the request it failed on, headers and AUTH-TOKEN included, so only its stack
+// (or message) is logged, never the error object.
+const loggable = (err) => get(err, 'stack') || get(err, 'message') || String(err);
+
 function catchRuleError(err, res) {
-    console.warn("rulesController", "catchRuleError", err);
+    console.warn("rulesController", "catchRuleError", loggable(err));
     res.status(222)
         .json({
             status: 'failure',
@@ -37,7 +41,11 @@ function catchRuleError(err, res) {
 
 export const cleanRulesCache = async (req, res, next) => {
     const orgUuid = req.get(ORGANISATION_UUID_HEADER);
-    if (orgUuid) delete cache[orgUuid];
+    if (!orgUuid) {
+        res.status(400).send(`No ${ORGANISATION_UUID_HEADER} header: nothing was cleaned`);
+        return;
+    }
+    delete cache[orgUuid];
     res.status(200).send('Cleaned the rules bundle cache');
 }
 
@@ -57,7 +65,7 @@ export const buildObservationAndRunRules = async (req, res, next) => {
         const responseContract = await BuildObservations(req.body, identity);
         res.status(200).json(responseContract);
     } catch (err) {
-        console.error("rulesController", "buildObservationAndRunRules", err);
+        console.error("rulesController", "buildObservationAndRunRules", loggable(err));
         res.status(222)
             .json({
                 errors: [`Error in rule server. Message: "${get(err, 'message')}", Stack: "${get(err, 'stack')}"`]

@@ -4,7 +4,9 @@
 // axios.defaults headers were overwritten.
 import axios from "axios";
 import {getMockRes} from "@jest-mock/express";
-import {cleanRulesCache, rulesController, summary} from "../../src/controllers/rulesController";
+import createError from "axios/lib/core/createError";
+import {buildObservationAndRunRules, cleanRulesCache, rulesController, summary} from "../../src/controllers/rulesController";
+import * as observationBuilder from "../../src/observationBuilder/BuildObservations";
 import cognitoDetails from "../../src/services/CognitoDetails";
 import cache from "../../src/services/cache";
 
@@ -45,6 +47,10 @@ const fakeAvniServer = async (config) => {
     if (config.url.includes("/cognito-details")) {
         await sleep(50);
         return respond(config, {poolId: "dummy", clientId: "dummy"});
+    }
+    if (config.url.includes("/web/individual/refused")) {
+        // As axios rejects a 401: the error carries the request config, headers included.
+        throw createError("Request failed with status code 401", config, null, {}, {status: 401, config, data: {}});
     }
     if (config.url.includes("/web/individual/")) {
         return respond(config, {org, token: headers["auth-token"]});
@@ -161,6 +167,16 @@ test("a bundle fetched without an organisation is not cached", async () => {
     expect(Object.keys(cache)).toEqual([]);
 });
 
+test("cleaning the rules cache without an organisation clears nothing and says so", async () => {
+    cache["ORG-A"] = {};
+    const {res, next} = getMockRes({});
+
+    await cleanRulesCache(request({}, {}), res, next);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(Object.keys(cache)).toEqual(["ORG-A"]);
+});
+
 test("cleaning the rules cache clears only the calling organisation's bundle", async () => {
     // The last request before the clean is B's, so a clean that used shared state would hit B.
     await run(summary, ORG_B, {...individual, rule: subjectLookupRule});
@@ -185,4 +201,42 @@ test("no login is written to the log", async () => {
         expect(line).not.toContain("tok-A");
         expect(line).not.toContain("tok-B");
     });
+});
+
+const captureLogs = () => {
+    const logged = [];
+    ["log", "debug", "info", "warn", "error"].forEach(level =>
+        jest.spyOn(console, level).mockImplementation((...args) => logged.push(args.map(a => {
+            try { return typeof a === "string" ? a : require("util").inspect(a, {depth: 6}); } catch (e) { return String(a); }
+        }).join(" "))));
+    return logged;
+};
+
+test("no login is written to the log when a rule's call to avni-server is refused", async () => {
+    const logged = captureLogs();
+    const refusedLookupRule = {
+        workFlowType: "SubjectSummary",
+        subjectSummaryCode: "({params}) => params.services.individualService.getSubjectByUUID('refused')"
+    };
+
+    const response = await run(summary, ORG_A, {...individual, rule: refusedLookupRule});
+
+    expect(response.status).toBe("failure");
+    expect(response.error.message).toBe("Request failed with status code 401");
+    expect(logged.some(line => line.includes("Request failed with status code 401"))).toBe(true);
+    logged.forEach(line => expect(line).not.toContain("tok-A"));
+});
+
+test("no login is written to the log when an upload's call to avni-server is refused", async () => {
+    const logged = captureLogs();
+    jest.spyOn(observationBuilder, "BuildObservations").mockImplementation(async () => {
+        const config = {url: "/upload/media", headers: {"AUTH-TOKEN": "tok-A", "ORGANISATION-UUID": "ORG-A"}};
+        throw createError("Request failed with status code 401", config, null, {}, {status: 401, config, data: {}});
+    });
+
+    const response = await run(buildObservationAndRunRules, ORG_A, {});
+
+    expect(response.errors[0]).toContain("Request failed with status code 401");
+    expect(logged.some(line => line.includes("Request failed with status code 401"))).toBe(true);
+    logged.forEach(line => expect(line).not.toContain("tok-A"));
 });
