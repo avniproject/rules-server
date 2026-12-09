@@ -65,7 +65,7 @@ export const visitScheduleRule = async (rule, entity, scheduledVisits, context) 
     const code = removeStrictFromRuleCode(rule.visitScheduleCode);
     const rulesFromTheBundle = await getAllRuleItemsFor(rule.formUuid, "VisitSchedule", "Form", context);
 
-    if (!isEmpty(code)) {
+    if (!isEmpty(lodash.trim(code))) {
         const ruleFunc = evalRule(code);
         return ruleFunc({
             params: {visitSchedule: scheduledVisits, entity, common, motherCalculations, services: servicesFor(context), ...ruleContext(context)},
@@ -80,7 +80,9 @@ export const visitScheduleRule = async (rule, entity, scheduledVisits, context) 
         console.debug("RuleEvaluationService - Next Visits", nextVisits);
         return nextVisits;
     }
-    return scheduledVisits;
+    // No rule: nothing is scheduled. scheduledVisits are the visits already scheduled, passed in for a rule to
+    // read; returning them would make the Data Entry App list and save them again (rules-server#45).
+    return [];
 };
 
 export const checkListRule = async (rule, entity, checklistDetails, context) => {
