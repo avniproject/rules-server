@@ -1,5 +1,5 @@
 import * as rulesConfig from 'rules-config';
-import lodash, {forEach, get, isEmpty, isNil, reject, sortBy} from 'lodash';
+import lodash, {forEach, get, isEmpty, isNil, reject, sortBy, trim} from 'lodash';
 import moment from 'moment';
 import {common, motherCalculations, RuleRegistry} from "avni-health-modules";
 import evalRule from "./evalRule";
@@ -65,7 +65,7 @@ export const visitScheduleRule = async (rule, entity, scheduledVisits, context) 
     const code = removeStrictFromRuleCode(rule.visitScheduleCode);
     const rulesFromTheBundle = await getAllRuleItemsFor(rule.formUuid, "VisitSchedule", "Form", context);
 
-    if (!isEmpty(lodash.trim(code))) {
+    if (!isEmpty(trim(code))) {
         const ruleFunc = evalRule(code);
         return ruleFunc({
             params: {visitSchedule: scheduledVisits, entity, common, motherCalculations, services: servicesFor(context), ...ruleContext(context)},
@@ -80,8 +80,7 @@ export const visitScheduleRule = async (rule, entity, scheduledVisits, context) 
         console.debug("RuleEvaluationService - Next Visits", nextVisits);
         return nextVisits;
     }
-    // No rule: nothing is scheduled. scheduledVisits are the visits already scheduled, passed in for a rule to
-    // read; returning them would make the Data Entry App list and save them again (rules-server#45).
+    // scheduledVisits are inputs for a rule to read; echoing them back makes callers re-save them.
     return [];
 };
 

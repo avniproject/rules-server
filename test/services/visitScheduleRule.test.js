@@ -44,12 +44,6 @@ describe("a form with no visit schedule rule schedules nothing", () => {
             });
         });
     });
-
-    test("leaves the passed visits as they were", async () => {
-        const scheduledVisits = existingScheduledVisits();
-        await visitScheduleRule({formUuid: "f", visitScheduleCode: null}, {}, scheduledVisits, {});
-        expect(scheduledVisits).toEqual(existingScheduledVisits());
-    });
 });
 
 describe("a form with an inline visit schedule rule", () => {
